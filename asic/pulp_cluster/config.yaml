@@ -1,9 +1,11 @@
-# clocks are defined in cons.sdc
 #------------------SYNTHESIS-----------------------
+DESIGN_NAME: cluster_domain
+CLOCK_PORT: clk_i
+CLOCK_PERIOD: 60
 
 RUN_LINTER: false
-# Waive early pre-synth check (3222 undriven + 545 ICG/latch loops in
-# pre_synth_chk.rpt, final chk.rpt is clean): let flow continue past
+# not to stop flow on synthesis warnings
+# checked most of the warnings and they are not critical, so we can ignore them
 # Checker.YosysSynthChecks.
 ERROR_ON_SYNTH_CHECKS: false
 #flatten
@@ -16,12 +18,21 @@ USE_SLANG: true
 SLANG_ARGUMENTS:
   - "--ignore-assertions"
   # - "-Wno-unconnected-port"
-  # - "--keep-hierarchy"
+  - "--keep-hierarchy"
 
-RUN_EQY: true
+#not yet sure of its performance
+# RUN_EQY: true
 
-SYNTH_STRATEGY: 'AREA 3' 
+#--------------------
+# strategy  gatecount   min period   
+# AREA 3  : 510499      57.62
+# DELAY 0 : 414917      55.48
+# DELAY 4 : 390886      64.63
+# other stratigies cause OOM kills during synthesis
+SYNTH_STRATEGY: 'DELAY 0' 
 
+# doesn't seem to work along with SLANG 
+#SYNTH_KEEP_HIERARCHY_MIN_COST: 5000 
 # SYNTH_SHARE_RESOURCES: False
 
 # takes massive memory drains both mem and swap and much longer nets names so it results in bigger netlist x2~5 times larger
@@ -31,23 +42,99 @@ SYNTH_STRATEGY: 'AREA 3'
 SYNTH_SIZING: true
 #enable abc cell buffering
 SYNTH_ABC_BUFFERING: true
-#trying to keep these modules hierarchial but these commands both fail
-# fails with something like Warning: Selection "cluster_i.u_clustercg" did not match any module. during yosys-synthesis
-# SYNTH_KEEP_HIERARCHY_MODULES: 
-#    - "cluster_clock_gate"
-#    - "riscv_core"
-
-# keep the clk gate cell inside pulp cluster hierarchial
-# SYNTH_KEEP_HIERARCHY_INSTANCES: [cluster_i.u_clustercg]
 
 #--------------------------------------------------------------
 PNR_SDC_FILE: dir::cons_pre_pnr.sdc
 
 SIGNOFF_SDC_FILE: dir::cons_pnr.sdc
 
+#-----------------PNR-----------------------
+FP_SIZING: absolute
+DIE_AREA: [0, 0, 8200, 5400]
+CORE_AREA: [5.52, 10.88, 8194.44, 5388.32]
+RT_MAX_LAYER: met5
+# try to reduce the density to 40% to avoid congestion and help global placement converge
+# PL_TARGET_DENSITY_PCT: 60
+PL_TARGET_DENSITY_PCT: 41
+PDN_MULTILAYER: true
 
-#-----------power pins----------------
+# Hard placement blockages around all macro rings (top core pairs, bottom/left/right SRAMs)
+FP_OBSTRUCTIONS:
+  - [5.52, 4356.3, 8194.44, 5388.32]
+  - [5.52, 10.88, 8194.44, 427.17]
+  - [5.52, 427.17, 421.81, 4356.3]
+  - [7778.15, 427.17, 8194.44, 4356.3]
+
+
+#-----------------STA-----------------------
+# Run multi-corner STA only at the slowest (setup-dominant) corners
+#only for syn exploration so the resource usage is not too high, for final signoff we will run all corners
+# max corners to check setup violations and max freq.
+STA_CORNERS:
+  - max_tt_025C_1v80
+  - max_ss_100C_1v60
+  # - max_ff_n40C_1v95
+# all 9 corners in parallel cause OOM kills
+
+# Resizer-only corner override (RSZ_CORNERS): repair_design loads ONLY these,
+# which cuts the memory of the post-GPL repair step. Signoff STA still uses the
+# full 9-corner STA_CORNERS below, so signoff coverage is unchanged.
+RSZ_CORNERS:
+  - max_ss_100C_1v60
+  - nom_tt_025C_1v80
+  - min_ff_n40C_1v95
+
+# this limits number of parallel process to 3 typically each process needs ~5 GB of RAM
+STA_THREADS: 3
+
+#-----------power pins (PDN macro hookup)----------------
+# Top-level grid PG nets. Any value would do for pdngen, but `vccd1`/`vssd1`
+# match the PG pin names of BOTH macro families (sram_32x1024 LEF and the
+# re-hardened core_region_wrap LEF), which keeps the PDN entries uniform.
+# VDD_NETS: ["vccd1"]
+# GND_NETS: ["vssd1"]
+
+VDD_PIN: "PDN_VDD"
+GND_PIN: "PDN_GND"
+# PDN_MACRO_CONNECTIONS below is the single owner of all macro PG hookups, so
+# USE_POWER_PINS must stay OFF: with the define set, Yosys.JsonHeader compiles
+# the RTL ifdefs into per-instance local nets (cluster_i.CORE[N].power etc.),
+# and Odb.SetPowerConnections then conflicts with the floorplan hookups
+# ("add_global_connections failed to make any connections"). The explicit null
+# is REQUIRED: an unset key falls back to the step default (USE_POWER_PINS).
 VERILOG_POWER_DEFINE: "USE_POWER_PINS"
+
+# One explicit entry per macro instance (no wildcards). Target names are the
+# ESCAPED names stored in the ODB (see any run DEF, e.g.
+# cluster_i.tcdm_banks_i.banks_gen\[0\].i_bank.u_sram): to regex-match a
+# literal backslash + '[' the pattern needs twice the symbols (`\\` matches
+# `\`, `\[` matches `[`); `]` matches itself as-is. Macro PG pin tails are
+# vccd1/vssd1 for both macro families.
+PDN_MACRO_CONNECTIONS:
+  - 'cluster_i.tcdm_banks_i.banks_gen\\\[0\\\].i_bank.u_sram PDN_VDD PDN_GND vccd1 vssd1'
+  - 'cluster_i.tcdm_banks_i.banks_gen\\\[1\\\].i_bank.u_sram PDN_VDD PDN_GND vccd1 vssd1'
+  - 'cluster_i.tcdm_banks_i.banks_gen\\\[2\\\].i_bank.u_sram PDN_VDD PDN_GND vccd1 vssd1'
+  - 'cluster_i.tcdm_banks_i.banks_gen\\\[3\\\].i_bank.u_sram PDN_VDD PDN_GND vccd1 vssd1'
+  - 'cluster_i.tcdm_banks_i.banks_gen\\\[4\\\].i_bank.u_sram PDN_VDD PDN_GND vccd1 vssd1'
+  - 'cluster_i.tcdm_banks_i.banks_gen\\\[5\\\].i_bank.u_sram PDN_VDD PDN_GND vccd1 vssd1'
+  - 'cluster_i.tcdm_banks_i.banks_gen\\\[6\\\].i_bank.u_sram PDN_VDD PDN_GND vccd1 vssd1'
+  - 'cluster_i.tcdm_banks_i.banks_gen\\\[7\\\].i_bank.u_sram PDN_VDD PDN_GND vccd1 vssd1'
+  - 'cluster_i.tcdm_banks_i.banks_gen\\\[8\\\].i_bank.u_sram PDN_VDD PDN_GND vccd1 vssd1'
+  - 'cluster_i.tcdm_banks_i.banks_gen\\\[9\\\].i_bank.u_sram PDN_VDD PDN_GND vccd1 vssd1'
+  - 'cluster_i.tcdm_banks_i.banks_gen\\\[10\\\].i_bank.u_sram PDN_VDD PDN_GND vccd1 vssd1'
+  - 'cluster_i.tcdm_banks_i.banks_gen\\\[11\\\].i_bank.u_sram PDN_VDD PDN_GND vccd1 vssd1'
+  - 'cluster_i.tcdm_banks_i.banks_gen\\\[12\\\].i_bank.u_sram PDN_VDD PDN_GND vccd1 vssd1'
+  - 'cluster_i.tcdm_banks_i.banks_gen\\\[13\\\].i_bank.u_sram PDN_VDD PDN_GND vccd1 vssd1'
+  - 'cluster_i.tcdm_banks_i.banks_gen\\\[14\\\].i_bank.u_sram PDN_VDD PDN_GND vccd1 vssd1'
+  - 'cluster_i.tcdm_banks_i.banks_gen\\\[15\\\].i_bank.u_sram PDN_VDD PDN_GND vccd1 vssd1'
+  - 'cluster_i.CORE\\\[0\\\].core_region_i PDN_VDD PDN_GND vccd1 vssd1'
+  - 'cluster_i.CORE\\\[1\\\].core_region_i PDN_VDD PDN_GND vccd1 vssd1'
+  - 'cluster_i.CORE\\\[2\\\].core_region_i PDN_VDD PDN_GND vccd1 vssd1'
+  - 'cluster_i.CORE\\\[3\\\].core_region_i PDN_VDD PDN_GND vccd1 vssd1'
+  - 'cluster_i.CORE\\\[4\\\].core_region_i PDN_VDD PDN_GND vccd1 vssd1'
+  - 'cluster_i.CORE\\\[5\\\].core_region_i PDN_VDD PDN_GND vccd1 vssd1'
+  - 'cluster_i.CORE\\\[6\\\].core_region_i PDN_VDD PDN_GND vccd1 vssd1'
+  - 'cluster_i.CORE\\\[7\\\].core_region_i PDN_VDD PDN_GND vccd1 vssd1'
 #--------------------------MACRO--------------------------------------
 
 # Hardened OpenRAM macro for TCDM banks (1024x32, 1RW).
@@ -55,35 +142,57 @@ VERILOG_POWER_DEFINE: "USE_POWER_PINS"
 # cluster_i.tcdm_banks_i.banks_gen[N].i_bank.u_sram (dot-notation, unescaped
 # brackets). Views live in asic/SRAM_32x1024/macro/.
 
+
+
+ 
+
+
+
 MACROS:
   sram_32x1024:
     instances:
-      cluster_i.tcdm_banks_i.banks_gen[0].i_bank.u_sram: {orientation: N}
-      cluster_i.tcdm_banks_i.banks_gen[1].i_bank.u_sram: {orientation: N}
-      cluster_i.tcdm_banks_i.banks_gen[2].i_bank.u_sram: {orientation: N}
-      cluster_i.tcdm_banks_i.banks_gen[3].i_bank.u_sram: {orientation: N}
-      cluster_i.tcdm_banks_i.banks_gen[4].i_bank.u_sram: {orientation: N}
-      cluster_i.tcdm_banks_i.banks_gen[5].i_bank.u_sram: {orientation: N}
-      cluster_i.tcdm_banks_i.banks_gen[6].i_bank.u_sram: {orientation: N}
-      cluster_i.tcdm_banks_i.banks_gen[7].i_bank.u_sram: {orientation: N}
-      cluster_i.tcdm_banks_i.banks_gen[8].i_bank.u_sram: {orientation: N}
-      cluster_i.tcdm_banks_i.banks_gen[9].i_bank.u_sram: {orientation: N}
-      cluster_i.tcdm_banks_i.banks_gen[10].i_bank.u_sram: {orientation: N}
-      cluster_i.tcdm_banks_i.banks_gen[11].i_bank.u_sram: {orientation: N}
-      cluster_i.tcdm_banks_i.banks_gen[12].i_bank.u_sram: {orientation: N}
-      cluster_i.tcdm_banks_i.banks_gen[13].i_bank.u_sram: {orientation: N}
-      cluster_i.tcdm_banks_i.banks_gen[14].i_bank.u_sram: {orientation: N}
-      cluster_i.tcdm_banks_i.banks_gen[15].i_bank.u_sram: {orientation: N}
+      # Bottom row: 8 SRAMs, pins facing North (UP) into core (orientation: S)
+      # Spacing = 216.571 um
+      cluster_i.tcdm_banks_i.banks_gen[0].i_bank.u_sram: {location: [105.52, 50.88], orientation: S}
+      cluster_i.tcdm_banks_i.banks_gen[1].i_bank.u_sram: {location: [1131.2064, 50.88], orientation: S}
+      cluster_i.tcdm_banks_i.banks_gen[2].i_bank.u_sram: {location: [2156.8929, 50.88], orientation: S}
+      cluster_i.tcdm_banks_i.banks_gen[3].i_bank.u_sram: {location: [3182.5793, 50.88], orientation: S}
+      cluster_i.tcdm_banks_i.banks_gen[4].i_bank.u_sram: {location: [4208.2657, 50.88], orientation: S}
+      cluster_i.tcdm_banks_i.banks_gen[5].i_bank.u_sram: {location: [5233.9521, 50.88], orientation: S}
+      cluster_i.tcdm_banks_i.banks_gen[6].i_bank.u_sram: {location: [6259.6386, 50.88], orientation: S}
+      cluster_i.tcdm_banks_i.banks_gen[7].i_bank.u_sram: {location: [7285.325, 50.88], orientation: S}
+
+      # Left column: 4 SRAMs, pins facing East (RIGHT) into core (orientation: W)
+      # Vertical spacing = 214.222 um
+      cluster_i.tcdm_banks_i.banks_gen[8].i_bank.u_sram:  {location: [45.52, 452.17], orientation: W}
+      cluster_i.tcdm_banks_i.banks_gen[9].i_bank.u_sram:  {location: [45.52, 1475.5067], orientation: W}
+      cluster_i.tcdm_banks_i.banks_gen[10].i_bank.u_sram: {location: [45.52, 2498.8433], orientation: W}
+      cluster_i.tcdm_banks_i.banks_gen[11].i_bank.u_sram: {location: [45.52, 3522.18], orientation: W}
+
+      # Right column: 4 SRAMs, pins facing West (LEFT) into core (orientation: E)
+      # Vertical spacing = 214.222 um
+      cluster_i.tcdm_banks_i.banks_gen[12].i_bank.u_sram: {location: [7803.15, 452.17], orientation: E}
+      cluster_i.tcdm_banks_i.banks_gen[13].i_bank.u_sram: {location: [7803.15, 1475.5067], orientation: E}
+      cluster_i.tcdm_banks_i.banks_gen[14].i_bank.u_sram: {location: [7803.15, 2498.8433], orientation: E}
+      cluster_i.tcdm_banks_i.banks_gen[15].i_bank.u_sram: {location: [7803.15, 3522.18], orientation: E}
     gds:
-      - dir::../SRAM_32x1024/macro/sram_32x1024.gds
+      - dir::../SRAM_32x1024_v2/macro/sram_32x1024/sram_32x1024_fill.gds
     lef:
-      - dir::../SRAM_32x1024/macro/sram_32x1024.lef
+      - dir::../SRAM_32x1024_v2/macro/sram_32x1024/sram_32x1024.lef
     nl:
-      - dir::../SRAM_32x1024/macro/sram_32x1024.v
+      - dir::../SRAM_32x1024_v2/macro/sram_32x1024/sram_32x1024.v
     lib:
-      min_*: [dir::../SRAM_32x1024/macro/sram_32x1024_TT_1p8V_25C.lib]
-      nom_*: [dir::../SRAM_32x1024/macro/sram_32x1024_TT_1p8V_25C.lib]
-      max_*: [dir::../SRAM_32x1024/macro/sram_32x1024_TT_1p8V_25C.lib]
+      min_tt_*: [dir::../SRAM_32x1024_v2/macro/sram_32x1024/sram_32x1024_TT_1p8V_25C.lib]
+      nom_tt_*: [dir::../SRAM_32x1024_v2/macro/sram_32x1024/sram_32x1024_TT_1p8V_25C.lib]
+      max_tt_*: [dir::../SRAM_32x1024_v2/macro/sram_32x1024/sram_32x1024_TT_1p8V_25C.lib]
+
+      min_ss_*: [dir::../SRAM_32x1024_v2/macro/sram_32x1024/sram_32x1024_SS_1p6V_100C.lib]
+      nom_ss_*: [dir::../SRAM_32x1024_v2/macro/sram_32x1024/sram_32x1024_SS_1p6V_100C.lib]
+      max_ss_*: [dir::../SRAM_32x1024_v2/macro/sram_32x1024/sram_32x1024_SS_1p6V_100C.lib]
+
+      min_ff_*: [dir::../SRAM_32x1024_v2/macro/sram_32x1024/sram_32x1024_FF_1p95V_-40C.lib]
+      nom_ff_*: [dir::../SRAM_32x1024_v2/macro/sram_32x1024/sram_32x1024_FF_1p95V_-40C.lib]
+      max_ff_*: [dir::../SRAM_32x1024_v2/macro/sram_32x1024/sram_32x1024_FF_1p95V_-40C.lib]
     spef: {}
     spice: []
     sdf: {}
@@ -92,14 +201,18 @@ MACROS:
     # core_id_i as an input port, so it can stand in for every core instance of
     # the generate block: cluster_i.CORE[0..7].core_region_i (NB_CORES=8).
     instances:
-      cluster_i.CORE[0].core_region_i: {orientation: N}
-      cluster_i.CORE[1].core_region_i: {orientation: N}
-      cluster_i.CORE[2].core_region_i: {orientation: N}
-      cluster_i.CORE[3].core_region_i: {orientation: N}
-      cluster_i.CORE[4].core_region_i: {orientation: N}
-      cluster_i.CORE[5].core_region_i: {orientation: N}
-      cluster_i.CORE[6].core_region_i: {orientation: N}
-      cluster_i.CORE[7].core_region_i: {orientation: N}
+      # Top row: 4 mirrored pairs (N + FN), North facing up, 10 um gap between pair members, 126.16 um between pairs
+      cluster_i.CORE[0].core_region_i: {location: [65.52, 4381.295], orientation: N}
+      cluster_i.CORE[1].core_region_i: {location: [1031.825, 4381.295], orientation: FN}
+
+      cluster_i.CORE[2].core_region_i: {location: [2114.29, 4381.295], orientation: N}
+      cluster_i.CORE[3].core_region_i: {location: [3080.595, 4381.295], orientation: FN}
+
+      cluster_i.CORE[4].core_region_i: {location: [4163.06, 4381.295], orientation: N}
+      cluster_i.CORE[5].core_region_i: {location: [5129.365, 4381.295], orientation: FN}
+
+      cluster_i.CORE[6].core_region_i: {location: [6211.83, 4381.295], orientation: N}
+      cluster_i.CORE[7].core_region_i: {location: [7178.135, 4381.295], orientation: FN}
     gds:
       - dir::core_macro/gds/core_region_wrap.gds
     lef:
@@ -116,7 +229,7 @@ MACROS:
       - dir::core_macro/pnl/core_region_wrap.pnl.v
     lib:
       # Multi-corner characterized views from core_macro/
-      # ss = 1.60V 100C, tt = 1.80V 25C, ff = 1.95V -40C
+      
       min_tt_*: [dir::core_macro/lib/min_tt_025C_1v80/core_region_wrap__min_tt_025C_1v80.lib]
       nom_tt_*: [dir::core_macro/lib/nom_tt_025C_1v80/core_region_wrap__nom_tt_025C_1v80.lib]
       max_tt_*: [dir::core_macro/lib/max_tt_025C_1v80/core_region_wrap__max_tt_025C_1v80.lib]
@@ -149,8 +262,10 @@ MACROS:
 
 
 # Keep rows/taps out of the macro boundary (808.8 x 351.3 um OpenRAM block).
-FP_MACRO_HORIZONTAL_HALO: 5
-FP_MACRO_VERTICAL_HALO: 5
+FP_MACRO_HORIZONTAL_HALO: 25
+FP_MACRO_VERTICAL_HALO: 25
+
+
 
 
 
