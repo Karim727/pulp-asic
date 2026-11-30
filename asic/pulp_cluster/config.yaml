@@ -62,8 +62,8 @@ PDN_MULTILAYER: true
 FP_OBSTRUCTIONS:
   - [5.52, 4356.3, 8194.44, 5388.32]
   - [5.52, 10.88, 8194.44, 427.17]
-  - [5.52, 427.17, 421.81, 4356.3]
-  - [7778.15, 427.17, 8194.44, 4356.3]
+  - [5.52, 427.17, 879.63, 4356.3]
+  - [7320.32, 427.17, 8194.44, 4356.3]
 
 
 #-----------------STA-----------------------
@@ -162,19 +162,19 @@ MACROS:
       cluster_i.tcdm_banks_i.banks_gen[6].i_bank.u_sram: {location: [6259.6386, 50.88], orientation: S}
       cluster_i.tcdm_banks_i.banks_gen[7].i_bank.u_sram: {location: [7285.325, 50.88], orientation: S}
 
-      # Left column: 4 SRAMs, pins facing East (RIGHT) into core (orientation: W)
-      # Vertical spacing = 214.222 um
-      cluster_i.tcdm_banks_i.banks_gen[8].i_bank.u_sram:  {location: [45.52, 452.17], orientation: W}
-      cluster_i.tcdm_banks_i.banks_gen[9].i_bank.u_sram:  {location: [45.52, 1475.5067], orientation: W}
-      cluster_i.tcdm_banks_i.banks_gen[10].i_bank.u_sram: {location: [45.52, 2498.8433], orientation: W}
-      cluster_i.tcdm_banks_i.banks_gen[11].i_bank.u_sram: {location: [45.52, 3522.18], orientation: W}
+      # Left column: 4 horizontal SRAMs (orientation: S so met4 pins run vertically for PDN)
+      # Vertical spacing = 824.655 um
+      cluster_i.tcdm_banks_i.banks_gen[8].i_bank.u_sram:  {location: [45.52, 452.17], orientation: S}
+      cluster_i.tcdm_banks_i.banks_gen[9].i_bank.u_sram:  {location: [45.52, 1628.115], orientation: S}
+      cluster_i.tcdm_banks_i.banks_gen[10].i_bank.u_sram: {location: [45.52, 2804.06], orientation: S}
+      cluster_i.tcdm_banks_i.banks_gen[11].i_bank.u_sram: {location: [45.52, 3980.005], orientation: S}
 
-      # Right column: 4 SRAMs, pins facing West (LEFT) into core (orientation: E)
-      # Vertical spacing = 214.222 um
-      cluster_i.tcdm_banks_i.banks_gen[12].i_bank.u_sram: {location: [7803.15, 452.17], orientation: E}
-      cluster_i.tcdm_banks_i.banks_gen[13].i_bank.u_sram: {location: [7803.15, 1475.5067], orientation: E}
-      cluster_i.tcdm_banks_i.banks_gen[14].i_bank.u_sram: {location: [7803.15, 2498.8433], orientation: E}
-      cluster_i.tcdm_banks_i.banks_gen[15].i_bank.u_sram: {location: [7803.15, 3522.18], orientation: E}
+      # Right column: 4 horizontal SRAMs (orientation: S so met4 pins run vertically for PDN)
+      # Vertical spacing = 824.655 um
+      cluster_i.tcdm_banks_i.banks_gen[12].i_bank.u_sram: {location: [7345.325, 452.17], orientation: S}
+      cluster_i.tcdm_banks_i.banks_gen[13].i_bank.u_sram: {location: [7345.325, 1628.115], orientation: S}
+      cluster_i.tcdm_banks_i.banks_gen[14].i_bank.u_sram: {location: [7345.325, 2804.06], orientation: S}
+      cluster_i.tcdm_banks_i.banks_gen[15].i_bank.u_sram: {location: [7345.325, 3980.005], orientation: S}
     gds:
       - dir::../SRAM_32x1024_v2/macro/sram_32x1024/sram_32x1024_fill.gds
     lef:
